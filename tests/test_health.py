@@ -186,9 +186,9 @@ def test_about_page_renders_for_everyone_with_credit(anon_client):
     assert "login/about.html" in [t.name for t in resp.templates]
 
     html = resp.content.decode()
-    assert "About WebChat" in html
-    assert "What WebChat Offers" in html
-    assert "Technology Behind WebChat" in html
+    assert "About Pingr" in html
+    assert "What Pingr offers" in html
+    assert "Technology behind Pingr" in html
     assert "Built with ❤️ by Divyansh" in html
     # technologies that are genuinely part of this project
     assert "Django Channels" in html
@@ -207,4 +207,4 @@ def test_unknown_url_renders_custom_404_page(anon_client):
     assert "Page not found" in html
     assert "Back to home" in html
     # branded: renders through the shared base template/design system
-    assert "WebChat" in html
+    assert "Pingr" in html
