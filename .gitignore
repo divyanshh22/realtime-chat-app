@@ -11,6 +11,10 @@ venv/
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
+# One-off local backup used only by restore_backup.py (contains password
+# hashes) — must NEVER be committed; keep it local and copy to Render Shell
+# only for the restore step. Remove after restoring.
+backup_db.sqlite3
 media/
 staticfiles/
 
