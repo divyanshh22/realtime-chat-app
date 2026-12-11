@@ -10,9 +10,12 @@
 #   * Procfile     → same daphne command, bound to Render's $PORT
 #
 # Heads-ups:
-#   * The Free Postgres plan EXPIRES 30 DAYS AFTER CREATION (upgrade the plan
-#     in the dashboard to keep the data). The Free web plan spins down after
-#     15 idle minutes and wakes on the next request (~1 min).
+#   * The database is EXTERNAL (Supabase Free PostgreSQL) — see DATABASE_URL
+#     below. It does NOT expire in 30 days like Render's free Postgres, but
+#     Supabase pauses free projects after ~1 week of inactivity (resume in
+#     1 click from the Supabase dashboard; data is kept for up to 1 year).
+#   * The Free web plan spins down after 15 idle minutes and wakes on the
+#     next request (~1 min).
 #   * Redis is intentionally not provisioned: one web instance uses the
 #     in-memory Channels layer (USE_REDIS=false). For multi-instance scaling
 #     add a Key Value resource (see the commented block at the bottom) and
@@ -47,10 +50,15 @@ services:
           name: chattingapp
       - key: USE_REDIS
         value: "false" # in-memory channel layer — correct for a single instance
+      # Supabase Session Pooler (port 5432) connection string — paste the
+      # value in the Render Dashboard (Environment tab) as sync: false means
+      # it's NOT stored in this repo. Format:
+      #   postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
+      # Use the SESSION pooler (not transaction pooler, port 6543): Django's
+      # conn_max_age=600 holds persistent connections, which transaction
+      # pooling breaks. Supabase Dashboard → Connect → "Session pooler".
       - key: DATABASE_URL
-        fromDatabase:
-          name: chattingapp-db
-          property: connectionString
+        sync: false
       # Optional: without these, uploaded media goes to the instance's
       # ephemeral disk and is lost on redeploy. Fill in the three values in
       # the service's Environment tab to store uploads on Cloudinary instead.
@@ -69,11 +77,11 @@ services:
       #       type: keyvalue
       #       property: connectionString
 
-databases:
-  - name: chattingapp-db
-    plan: free # 0.1 CPU / 256 MB / 1 GB — EXPIRES AFTER 30 DAYS (see header)
-    databaseName: chatdb
-    user: chatuser
+# NOTE: The Render Postgres block was removed — the database now lives on
+# Supabase (Free plan, 500 MB, see "databases" history in git). If you ever
+# re-add a Render database here, note its free plan expires 30 days after
+# creation. To delete the old expired DB in the dashboard: Dashboard →
+# chattingapp-db → Settings → Delete (it no longer serves traffic).
 
 # To enable Redis-backed pub/sub later, uncomment:
 #   - type: keyvalue
