@@ -185,9 +185,7 @@ def test_effective_presence_many_online_offline_and_missing(db, user, other_user
     presence.open_connection(user.id)  # fresh heartbeat -> online
 
     seen = timezone.now() - timedelta(minutes=5)
-    USER_MODEL.objects.filter(pk=other_user.pk).update(
-        is_online=False, last_seen=seen
-    )
+    USER_MODEL.objects.filter(pk=other_user.pk).update(is_online=False, last_seen=seen)
 
     deleted = USER_MODEL(id=999999)  # row vanished between query and read
 
@@ -199,12 +197,8 @@ def test_effective_presence_many_online_offline_and_missing(db, user, other_user
 
 
 def test_effective_presence_many_heals_stale_ghost(db, user, other_user):
-    old = timezone.now() - timedelta(
-        seconds=presence.STALE_AFTER.total_seconds() + 5
-    )
-    USER_MODEL.objects.filter(pk=user.pk).update(
-        is_online=True, connection_count=2, presence_heartbeat=old
-    )
+    old = timezone.now() - timedelta(seconds=presence.STALE_AFTER.total_seconds() + 5)
+    USER_MODEL.objects.filter(pk=user.pk).update(is_online=True, connection_count=2, presence_heartbeat=old)
     presence.open_connection(other_user.id)  # live row must stay online
 
     result = presence.effective_presence_many([user, other_user])
@@ -220,9 +214,7 @@ def test_effective_presence_many_heals_stale_ghost(db, user, other_user):
 
 
 def test_effective_presence_many_heals_null_heartbeat_ghost(db, user):
-    USER_MODEL.objects.filter(pk=user.pk).update(
-        is_online=True, connection_count=1, presence_heartbeat=None
-    )
+    USER_MODEL.objects.filter(pk=user.pk).update(is_online=True, connection_count=1, presence_heartbeat=None)
     before = timezone.now()
 
     result = presence.effective_presence_many([user])
@@ -241,9 +233,7 @@ def test_effective_presence_many_is_one_query_without_ghosts(
     presence.open_connection(user.id)
     # the whole inbox costs a single SELECT — no per-user query storm
     with django_assert_num_queries(1):
-        result = presence.effective_presence_many(
-            [user, other_user, third_user]
-        )
+        result = presence.effective_presence_many([user, other_user, third_user])
     assert result[user.id] == (True, None)
 
 

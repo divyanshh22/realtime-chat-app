@@ -221,9 +221,7 @@ def test_home_inbox_creates_missing_profile_pics_in_bulk(
             chat_user.profilepic  # noqa: B018 - deliberately touched
 
 
-def test_home_inbox_query_budget_stays_flat(
-    auth_client, django_assert_max_num_queries, user
-):
+def test_home_inbox_query_budget_stays_flat(auth_client, django_assert_max_num_queries, user):
     """Regression guard for the N+1: more chat partners must not multiply queries.
 
     Before the bulk fix every chat user cost a ProfilePic get_or_create plus

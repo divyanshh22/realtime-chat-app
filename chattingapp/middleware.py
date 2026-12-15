@@ -46,7 +46,12 @@ class RetryTransientDBErrorsMiddleware:
                 request.path,
             )
             # Drop the dead connection(s) so the retry opens a fresh one.
+            # Never close mid-transaction: Django would flag the connection
+            # needs_rollback and refuse to reopen it, poisoning the retry
+            # (tests always run inside a transaction; production doesn't).
             for conn in connections.all(initialized_only=True):
+                if conn.in_atomic_block:
+                    continue
                 try:
                     conn.close()
                 except Exception:
