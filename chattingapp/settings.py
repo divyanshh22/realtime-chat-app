@@ -47,6 +47,9 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Sees the 500 response from everything below it; arms a one-shot retry
+    # when the view failed on a transient database error (see module docs).
+    'chattingapp.middleware.RetryTransientDBErrorsMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -108,6 +111,19 @@ DATABASES = {
         conn_health_checks=True,
     )
 }
+
+# Postgres-only connection options: fail fast (10s) instead of hanging when
+# the pooler is unreachable, and keep long-lived pooled connections alive
+# through NAT/firewall idle drops. Test runs replace DATABASES with SQLite
+# (settings_test.py), and the engine guard keeps this safe regardless.
+if DATABASES['default'].get('ENGINE') == 'django.db.backends.postgresql':
+    DATABASES['default'].setdefault('OPTIONS', {}).update({
+        'connect_timeout': 10,
+        'keepalives': 1,
+        'keepalives_idle': 30,
+        'keepalives_interval': 10,
+        'keepalives_count': 5,
+    })
 
 AUTH_USER_MODEL = 'login.CustomUser'
 

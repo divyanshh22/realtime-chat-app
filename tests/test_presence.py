@@ -174,6 +174,79 @@ def test_effective_presence_handles_deleted_row(db, user):
     assert (is_online, last_seen) == (False, None)
 
 
+# --------------------------------------------------------------------------- #
+# Bulk presence reads (home inbox)
+# --------------------------------------------------------------------------- #
+def test_effective_presence_many_empty_list(db):
+    assert presence.effective_presence_many([]) == {}
+
+
+def test_effective_presence_many_online_offline_and_missing(db, user, other_user):
+    presence.open_connection(user.id)  # fresh heartbeat -> online
+
+    seen = timezone.now() - timedelta(minutes=5)
+    USER_MODEL.objects.filter(pk=other_user.pk).update(
+        is_online=False, last_seen=seen
+    )
+
+    deleted = USER_MODEL(id=999999)  # row vanished between query and read
+
+    result = presence.effective_presence_many([user, other_user, deleted])
+
+    assert result[user.id] == (True, None)
+    assert result[other_user.id] == (False, seen.isoformat())
+    assert result[999999] == (False, None)
+
+
+def test_effective_presence_many_heals_stale_ghost(db, user, other_user):
+    old = timezone.now() - timedelta(
+        seconds=presence.STALE_AFTER.total_seconds() + 5
+    )
+    USER_MODEL.objects.filter(pk=user.pk).update(
+        is_online=True, connection_count=2, presence_heartbeat=old
+    )
+    presence.open_connection(other_user.id)  # live row must stay online
+
+    result = presence.effective_presence_many([user, other_user])
+
+    assert result[user.id] == (False, old.isoformat())
+    assert result[other_user.id] == (True, None)
+
+    healed = _db_user(user)
+    assert healed.is_online is False
+    assert healed.connection_count == 0
+    assert healed.last_seen == old  # stamped with the old heartbeat
+    assert _db_user(other_user).is_online is True  # not clobbered
+
+
+def test_effective_presence_many_heals_null_heartbeat_ghost(db, user):
+    USER_MODEL.objects.filter(pk=user.pk).update(
+        is_online=True, connection_count=1, presence_heartbeat=None
+    )
+    before = timezone.now()
+
+    result = presence.effective_presence_many([user])
+
+    assert result[user.id][0] is False
+    healed = _db_user(user)
+    assert healed.is_online is False
+    assert healed.connection_count == 0
+    assert healed.last_seen is not None
+    assert healed.last_seen >= before  # stamped "now", not left NULL
+
+
+def test_effective_presence_many_is_one_query_without_ghosts(
+    db, django_assert_num_queries, user, other_user, third_user
+):
+    presence.open_connection(user.id)
+    # the whole inbox costs a single SELECT — no per-user query storm
+    with django_assert_num_queries(1):
+        result = presence.effective_presence_many(
+            [user, other_user, third_user]
+        )
+    assert result[user.id] == (True, None)
+
+
 def test_announce_without_layer_is_silent(db, monkeypatch):
     monkeypatch.setattr(presence, "get_channel_layer", lambda: None)
     presence.announce_sync(1, "someone", "online")  # must not raise

@@ -5,7 +5,7 @@ from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib import messages as django_messages
 from django.contrib.auth.decorators import login_required
-from django.db.models import Q
+from django.db.models import Q, prefetch_related_objects
 from django.http import JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
@@ -55,8 +55,23 @@ def _build_home_inbox_context(request):
 
     chat_users = list(CustomUser.objects.filter(id__in=user_ids))
 
+    # One bulk SELECT + one bulk INSERT for missing picture rows instead of
+    # get_or_create per user (N+1 over a remote Postgres), then prefetch so
+    # the template's user.profilepic access never queries per row.
+    if chat_users:
+        with_pic = set(
+            ProfilePic.objects.filter(user__in=chat_users).values_list(
+                "user_id", flat=True
+            )
+        )
+        missing = [user for user in chat_users if user.id not in with_pic]
+        if missing:
+            ProfilePic.objects.bulk_create(
+                [ProfilePic(user_id=user.id) for user in missing]
+            )
+        prefetch_related_objects(chat_users, "profilepic")
+
     for user in chat_users:
-        ProfilePic.objects.get_or_create(user=user)
         last_message = latest_message_by_user.get(user.id)
         user.last_message = last_message
         user.last_message_preview = (last_message.text or 'Photo') if last_message else ''
@@ -77,12 +92,16 @@ def _build_home_inbox_context(request):
         except Exception:
             pass
 
+    # Bulk presence lookup: one SELECT (+ conditional heals) for the whole
+    # list instead of 2-3 queries per user.
+    presence_map = presence.effective_presence_many(chat_users)
+
     for user in chat_users:
         # Redis (if configured) is the freshest signal and wins, exactly as
         # before; the DB flag is only trusted through effective_presence,
         # which heals stale ghosts (crashed sockets / legacy rows) instead of
         # showing them as online forever.
-        db_online, db_last_seen = presence.effective_presence(user)
+        db_online, db_last_seen = presence_map.get(user.id, (False, None))
         user.is_online = online_users.get(str(user.id)) == 'online' or db_online
         user.last_seen_str = last_seen.get(str(user.id)) or db_last_seen or user.last_seen
 

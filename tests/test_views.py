@@ -7,7 +7,8 @@ from django.test import Client
 from django.urls import resolve, reverse
 
 from chat.models import Message
-from tests.factories import MessageFactory
+from login.models import ProfilePic
+from tests.factories import MessageFactory, UserFactory
 
 pytestmark = pytest.mark.integration
 
@@ -192,6 +193,53 @@ def test_wrong_http_method_returns_405(auth_client, user, method, name, kwargs, 
     resp = getattr(auth_client, method)(reverse(name, kwargs=kwargs))
     assert resp.status_code == 405
     assert allowed in resp["Allow"]
+
+
+# --------------------------------------------------------------------------- #
+# Home inbox: bulk profile pics + no per-user (N+1) query storm
+# --------------------------------------------------------------------------- #
+def test_home_inbox_creates_missing_profile_pics_in_bulk(
+    auth_client, django_assert_num_queries, user, other_user, third_user
+):
+    MessageFactory(sender=other_user, receiver=user, text="hello")
+    MessageFactory(sender=third_user, receiver=user, text="hi")
+
+    # Simulate legacy users from before the post-save signal existed.
+    ProfilePic.objects.filter(user__in=[other_user, third_user]).delete()
+    assert not ProfilePic.objects.filter(user=other_user).exists()
+    assert not ProfilePic.objects.filter(user=third_user).exists()
+
+    resp = auth_client.get(reverse("chat:home-view"))
+
+    assert resp.status_code == 200
+    # one bulk insert created every missing row
+    assert ProfilePic.objects.filter(user__in=[other_user, third_user]).count() == 2
+    # and the template's user.profilepic access is served from the prefetch:
+    # zero queries for every chat user (was one get_or_create each)
+    with django_assert_num_queries(0):
+        for chat_user in resp.context["chat_users"]:
+            chat_user.profilepic  # noqa: B018 - deliberately touched
+
+
+def test_home_inbox_query_budget_stays_flat(
+    auth_client, django_assert_max_num_queries, user
+):
+    """Regression guard for the N+1: more chat partners must not multiply queries.
+
+    Before the bulk fix every chat user cost a ProfilePic get_or_create plus
+    2-3 presence queries, so the count grew with each partner; a reintroduced
+    per-user loop blows straight past this budget.
+    """
+    for i in range(5):
+        partner = UserFactory()
+        MessageFactory(sender=partner, receiver=user, text=f"msg {i}")
+
+    # 9 queries today regardless of partner count; a per-user loop would add
+    # 10+ here (5 partners x pic + presence queries).
+    with django_assert_max_num_queries(14):
+        resp = auth_client.get(reverse("chat:home-view"))
+
+    assert resp.status_code == 200
 
 
 # --------------------------------------------------------------------------- #

@@ -230,6 +230,74 @@ def effective_presence(user):
     return False, last_seen.isoformat() if last_seen else None
 
 
+def effective_presence_many(users):
+    """Bulk twin of :func:`effective_presence` for pages listing many users.
+
+    One SELECT for the whole list instead of 2-3 queries per user: stale
+    ghosts are healed with at most two conditional UPDATEs (same guard as
+    the single-user version, so a user who reconnected since the SELECT is
+    never clobbered) and one re-SELECT only when something was healed.
+
+    Returns ``{user_id: (is_online, last_seen_iso)}``; ids with no row map
+    to ``(False, None)``.
+    """
+    users = list(users)
+    if not users:
+        return {}
+    CustomUser = get_user_model()
+    now = timezone.now()
+    cutoff = now - STALE_AFTER
+    rows = {
+        row["id"]: row
+        for row in CustomUser.objects.filter(id__in=[u.id for u in users]).values(
+            "id", "is_online", "last_seen", "presence_heartbeat"
+        )
+    }
+
+    stale_ids = [
+        uid
+        for uid, row in rows.items()
+        if row["is_online"]
+        and (
+            row["presence_heartbeat"] is None
+            or row["presence_heartbeat"] < cutoff
+        )
+    ]
+    if stale_ids:
+        ghosts = CustomUser.objects.filter(id__in=stale_ids, is_online=True)
+        # Heartbeat present: last_seen is the heartbeat itself; heartbeat
+        # missing: stamp "now" — same per-row values effective_presence()
+        # writes, but as two UPDATEs instead of one per user.
+        ghosts.filter(_stale_filter(cutoff), presence_heartbeat__isnull=False).update(
+            is_online=False, connection_count=0, last_seen=F("presence_heartbeat")
+        )
+        ghosts.filter(presence_heartbeat__isnull=True).update(
+            is_online=False, connection_count=0, last_seen=now
+        )
+        # Re-read the healed rows: a heartbeat may have arrived between the
+        # SELECT and the UPDATEs (the same race the single-user version
+        # re-checks after its UPDATE).
+        healed = {
+            row["id"]: row
+            for row in CustomUser.objects.filter(id__in=stale_ids).values(
+                "id", "is_online", "last_seen"
+            )
+        }
+        for uid, row in healed.items():
+            rows[uid] = {**rows[uid], **row}
+
+    result = {}
+    for uid, row in rows.items():
+        if row["is_online"]:
+            result[uid] = (True, None)
+        else:
+            last_seen = row["last_seen"]
+            result[uid] = (False, last_seen.isoformat() if last_seen else None)
+    for user in users:
+        result.setdefault(user.id, (False, None))  # deleted concurrently
+    return result
+
+
 def get_statuses(user_ids):
     """Bulk presence lookup for the ``get_status`` WebSocket request."""
     CustomUser = get_user_model()
